@@ -95,8 +95,28 @@ impl Request {
     pub fn wants_close(&self) -> bool {
         match self.header("connection") {
             Some(v) => v.eq_ignore_ascii_case("close"),
-            // HTTP/1.0 defaults to close, HTTP/1.1 to keep-alive.
             None => self.version == "HTTP/1.0",
         }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    pub fn new(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status,
+            headers: vec![("content-type".to_string(), content_type.to_string())],
+            body: body.into(),
+        }
+    }
+
+    pub fn text(status: u16, body: &str) -> Self {
+        Self::new(status, "text/plain; charset=utf-8", body)
     }
 }
