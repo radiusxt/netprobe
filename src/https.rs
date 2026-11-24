@@ -1,4 +1,8 @@
-//!
+//! A small HTTPS server and client implementation using TLS.
+
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::{ClientConfig, RootCertStore, ServerConfig};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -17,6 +21,7 @@ use tokio::io::{
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
+use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 /// Maximum request size including headers.
 pub const MAX_HEAD_BYTES: usize = 16 * 1024;
@@ -24,6 +29,8 @@ pub const MAX_HEAD_BYTES: usize = 16 * 1024;
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Maximum idle time.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Maximum handshake timeout.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum number of concurrent connections.
 pub const MAX_CONNECTIONS: usize = 1024;
 
@@ -57,6 +64,39 @@ impl std::error::Error for HttpsError {
         match self {
             HttpError::Io(e) => Some(e),
             _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for HttpsError {
+    fn from(e: io::Error) -> Self {
+        HttpsError::Io(e)
+    }
+}
+
+// Messages
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub version: String,
+    pub headers: HashMap<String, String>,
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    /// Case-insensitive header lookup.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(&name.to_ascii_lowercase()).map(String::as_str)
+    }
+
+    /// Whether the connection should be closed after answering this request.
+    pub fn wants_close(&self) -> bool {
+        match self.header("connection") {
+            Some(v) => v.eq_ignore_ascii_case("close"),
+            // HTTP/1.0 defaults to close, HTTP/1.1 to keep-alive.
+            None => self.version == "HTTP/1.0",
         }
     }
 }
