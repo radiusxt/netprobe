@@ -51,10 +51,10 @@ pub enum HttpsError {
 impl fmt::Display for HttpsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            HttpError::Io(e) => write!(f, "IO error: {}", e),
-            HttpError::Malfromed(s) => write!(f, "Malformed request: {}", s),
-            HttpError::TooLarge => write!(f, "Size limits exceeded"),
-            HttpError::UnexpectedEof => write!(f, "Unexpected EOF"),
+            HttpsError::Io(e) => write!(f, "IO error: {}", e),
+            HttpsError::Malfromed(s) => write!(f, "Malformed request: {}", s),
+            HttpsError::TooLarge => write!(f, "Size limits exceeded"),
+            HttpsError::UnexpectedEof => write!(f, "Unexpected EOF"),
         }
     }
 }
@@ -62,7 +62,7 @@ impl fmt::Display for HttpsError {
 impl std::error::Error for HttpsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            HttpError::Io(e) => Some(e),
+            HttpsError::Io(e) => Some(e),
             _ => None,
         }
     }
@@ -180,10 +180,11 @@ fn reason(status: u16) -> &'static str {
 
 /// Read one line (without line ending), spending at most `budget` bytes.
 /// Returns `Ok(None)` on a clean EOF before any byte of the line arrived.
-async fn read_line<R>(reader: &mut R, budget: &mut usize) ->
-            Result<Option<String>, HttpError> where R: AsyncBufRead + Unpin {
+async fn read_line<R>(
+    reader: &mut R, budget: &mut usize
+) -> Result<Option<String>, HttpsError> where R: AsyncBufRead + Unpin {
     if *budget == 0 {
-        return Err(HttpError::TooLarge);
+        return Err(HttpsError::TooLarge);
     }
 
     let mut buf = Vec::new();
@@ -199,14 +200,98 @@ async fn read_line<R>(reader: &mut R, budget: &mut usize) ->
     if buf.last() != Some(&b'\n') {
         // Either the budget ran out mid-line or the peer hung up mid-line.
         return Err(if n >= *budget {
-            HttpError::TooLarge
+            HttpsError::TooLarge
         } else {
-            HttpError::UnexpectedEof
+            HttpsError::UnexpectedEof
         });
     }
 
     *budget -= n;
     let line = String::from_utf8(buf)
-        .map_err(|_| HttpError::Malformed("line is not UTF-8"))?;
+        .map_err(|_| HttpsError::Malformed("line is not UTF-8"))?;
     Ok(Some(line.trim_end_matches(['\r', '\n']).to_string()))
+}
+
+/// Read the request header and check for formatting issues.
+async fn read_headers<R>(
+    reader: &mut R, budget: &mut usize,
+) -> Result<HashMap<String, String>, HttpsError> where R: AsyncBufRead + Unpin {
+    let mut headers = HashMap::new();
+    
+    loop {
+        let line = read_line(reader, budget)
+            .await?
+            .ok_or(HttpsError::UnexpectedEof)?;
+
+        if line.is_empty() {
+            return Ok(headers);
+        }
+
+        let (name, value) = line
+            .split_once(':')
+            .ok_or(HttpsError::Malformed("header line without ':'"))?;
+
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return Err(H
+                
+        let name = name.to_ascii_lowercase();
+        let duplicate = headers.insert(name.clone(), value.trim().to_string());
+
+        // Conflicting Content-Length values are another smuggling vector.
+        if duplicate.is_some() && name == "content-length" {
+            return Err(HttpsError::Malformed("duplicate content-length"));
+        }
+    }
+}
+
+/// Read request body with byte limit from header.
+/// Returns `Ok(body)` on clean EOF.
+async fn read_body<R>(
+    reader: &mut R, headers: &HashMap<String, String>, read_to_eof: bool,
+) -> Result<Vec<u8>, HttpsError> where R: AsyncBufRead + Unpin {
+    if headers.contains_key("transfer-encoding") {
+        return Err(HttpsError::Malformed("transfer-encoding is not supported"));
+    }
+
+    let Some(raw_len) = headers.get("content-length") else {
+        if !read_to_eof {
+            return Ok(Vec::new());
+        }
+
+        // Response without a length: the body runs until the peer closes.
+        let mut body = Vec::new();
+        (&mut *reader)
+            .take(MAX_BODY_BYTES as u64 + 1)
+            .read_to_end(&mut body)
+            .await?;
+
+        if body.len() > MAX_BODY_BYTES {
+            return Err(HttpsError::TooLarge);
+        }
+
+        return Ok(body);
+    };
+
+    if raw_len.is_empty() || !raw_len.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(HttpsError::Malformed("invalid content-length"));
+    }
+
+    let len: usize = raw_len
+        .parse()
+        .map_err(|_| HttpsError::Malformed("invalid content-length"))?;
+
+    if len > MAX_BODY_BYTES {
+        return Err(HttpsError::TooLarge);
+    }
+
+    let mut body = vec![0u8; len];
+    reader.read_exact(&mut body).await.map_err(|e| {
+        if e.kind() == io::ErrorKind::UnexpectedEof {
+            HttpsError::UnexpectedEof
+        } else {
+            HttpsError::Io(e)
+        }
+    })?;
+
+    Ok(body)
 }
