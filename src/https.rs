@@ -119,4 +119,94 @@ impl Response {
     pub fn text(status: u16, body: &str) -> Self {
         Self::new(status, "text/plain; charset=utf-8", body)
     }
+
+    pub fn with_header(mut self, name: &str, value: &str) -> Self {
+        debug_assert!(
+            !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']),
+            "header injection"
+        );
+
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Case-insensitive header lookup.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Serialise to wire format.
+    pub fn to_bytes(&self, close: bool) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 {} {}\r\n",
+            self.status,
+            reason(self.status)
+        ).into_bytes();
+
+        for (name, value) in &self.headers {
+            out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
+        }
+
+        let connection = if close { "close" } else { "keep-alive" };
+        out.extend_from_slice(
+            format!(
+                "content-length: {}\r\nconnection: {connection}\r\n\r\n",
+                self.body.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&self.body);
+        out
+    }
+}
+
+/// Status response with string
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        500 => "Internal Server Error",
+        _ => "Unknown",
+    }
+}
+
+// Parsing
+
+/// Read one line (without line ending), spending at most `budget` bytes.
+/// Returns `Ok(None)` on a clean EOF before any byte of the line arrived.
+async fn read_line<R>(reader: &mut R, budget: &mut usize) ->
+            Result<Option<String>, HttpError> where R: AsyncBufRead + Unpin {
+    if *budget == 0 {
+        return Err(HttpError::TooLarge);
+    }
+
+    let mut buf = Vec::new();
+    let n = (&mut *reader)
+        .take(*budget as u64)
+        .read_until(b'\n', &mut buf)
+        .await?;
+
+    if n == 0 {
+        return Ok(None);
+    }
+
+    if buf.last() != Some(&b'\n') {
+        // Either the budget ran out mid-line or the peer hung up mid-line.
+        return Err(if n >= *budget {
+            HttpError::TooLarge
+        } else {
+            HttpError::UnexpectedEof
+        });
+    }
+
+    *budget -= n;
+    let line = String::from_utf8(buf)
+        .map_err(|_| HttpError::Malformed("line is not UTF-8"))?;
+    Ok(Some(line.trim_end_matches(['\r', '\n']).to_string()))
 }
