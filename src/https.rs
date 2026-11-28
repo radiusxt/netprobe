@@ -520,3 +520,289 @@ pub fn load_server_config(
     server_config(certs, key)
 }
 
+/// Client config trusting the standard public web roots with any `extra_roots`,
+/// (a self-signed development certificate).
+pub fn client_config(extra_roots: &[CertificateDer<'static>]) -> io::Result<Arc<ClientConfig>> {
+    let mut roots = RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    for cert in extra_roots {
+        roots.add(cert.clone()).map_err(tls_error)?;
+    }
+
+    let config = ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(tls_error)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    Ok(Arc::new(config))
+}
+
+/// Load PEM certificates from disk.
+pub fn load_certs(path: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
+    CertificateDer::pem_file_iter(path)
+        .map_err(tls_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(tls_error)
+}
+
+// Client
+
+/// A HTTPS client with certificate verification.
+#[derive(Clone)]
+pub struct Client {
+    connector: TlsConnector,
+    timeout: Duration,
+}
+
+impl Client {
+    pub fn new(config: Arc<ClientConfig>, timeout: Duration) -> Self {
+        Self {
+            connector: TlsConnector::from(config),
+            timeout,
+        }
+    }
+
+    /// Perform a single request.
+    /// `addr` is where to connect `host:port` and `server_name` is the name
+    /// the certificate must be valid for.
+    /// The whole exchange including handshake must finish within the client's timeout.
+    pub async fn request(
+        &self,
+        addr: &str,
+        server_name: &str,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Response, HttpsError> {
+        if !method.bytes().all(|b| b.is_ascii_uppercase()) || method.is_empty() {
+            return Err(HttpsError::Malformed("invalid method"));
+        }
+
+        if !path.starts_with('/') || path.bytes().any(|b| b.is_ascii_control() || b == b' ') {
+            return Err(HttpsError::Malformed("invalid path"));
+        }
+
+        let name = ServerName::try_from(server_name.to_owned())
+            .map_err(|_| HttpsError::Malformed("invalid server name"))?;
+
+        let exchange = async {
+            let tcp = TcpStream::connect(addr).await?;
+            let mut stream = self.connector.connect(name, tcp).await?;
+            let head = format!(
+                "{method} {path} HTTP/1.1\r\n\
+                host: {addr}\r\n\
+                connection: close\r\n\
+                content-length: {}\r\n\r\n",
+                body.len()
+            );
+            
+            stream.write_all(head.as_bytes()).await?;
+            stream.write_all(body).await?;
+            stream.flush().await?;
+            read_response(&mut BufReader::new(stream)).await
+        };
+
+        tokio::time::timeout(self.timeout, exchange)
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "request timed out"))?
+    }
+}
+
+/// Best-effort extraction of the host in `host:port` used as the default TLS server name.
+pub fn host_of(addr: &str) -> &str {
+    let host = addr.rsplit_once(':').map_or(addr, |(host, _)| host);
+    host.trim_start_matches('[').trim_end_matches(']')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn parse(raw: &str) -> Result<Option<Request>, HttpsError> {
+        let mut reader = raw.as_bytes();
+        read_request(&mut reader).await
+    }
+
+    #[tokio::test]
+    async fn parses_a_get_request() {
+        let req = parse("GET /health HTTP/1.1\r\nHost: example.com\r\nX-Thing:  spaced  \r\n\r\n")
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.path, "/health");
+        assert_eq!(req.version, "HTTP/1.1");
+        assert_eq!(req.header("HOST"), Some("example.com"));
+        assert_eq!(req.header("x-thing"), Some("spaced"));
+        assert!(req.body.is_empty());
+        assert!(!req.wants_close());
+    }
+
+    #[tokio::test]
+    async fn parses_a_post_body() {
+        let req = parse("POST /echo HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello")
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(req.body, b"hello");
+    }
+
+    #[tokio::test]
+    async fn tolerates_bare_lf_line_endings() {
+        let req = parse("GET / HTTP/1.1\nhost: x\n\n").await.unwrap().unwrap();
+        assert_eq!(req.header("host"), Some("x"));
+    }
+
+    #[tokio::test]
+    async fn clean_eof_is_not_an_error() {
+        assert!(parse("").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_bad_request_lines() {
+        for raw in [
+            "GET /\r\n\r\n",
+            "GET / HTTP/1.1 extra\r\n\r\n",
+            "get / HTTP/1.1\r\n\r\n",
+            "GET nope HTTP/1.1\r\n\r\n",
+            "GET / HTTP/2.0\r\n\r\n",
+        ] {
+            assert!(
+                matches!(parse(raw).await, Err(HttpsError::Malformed(_))),
+                "should reject {raw:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_bad_headers() {
+        assert!(matches!(
+            parse("GET / HTTP/1.1\r\nno-colon\r\n\r\n").await,
+            Err(HttpsError::Malformed(_))
+        ));
+        assert!(matches!(
+            parse("GET / HTTP/1.1\r\nbad name: x\r\n\r\n").await,
+            Err(HttpsError::Malformed(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_smuggling_vectors() {
+        assert!(matches!(
+            parse("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n").await,
+            Err(HttpsError::Malformed(_))
+        ));
+        assert!(matches!(
+            parse("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab").await,
+            Err(HttpsError::Malformed(_))
+        ));
+        assert!(matches!(
+            parse("POST / HTTP/1.1\r\nContent-Length: +1\r\n\r\na").await,
+            Err(HttpsError::Malformed(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn enforces_size_limits() {
+        let huge_header = format!("GET / HTTP/1.1\r\nx: {}\r\n\r\n", "a".repeat(MAX_HEAD_BYTES));
+        assert!(matches!(
+            parse(&huge_header).await,
+            Err(HttpsError::TooLarge)
+        ));
+
+        let huge_body = format!(
+            "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY_BYTES + 1
+        );
+        assert!(matches!(parse(&huge_body).await, Err(HttpsError::TooLarge)));
+    }
+
+    #[tokio::test]
+    async fn truncated_messages_are_unexpected_eof() {
+        assert!(matches!(
+            parse("GET / HTTP/1.1\r\nhost: x\r\n").await,
+            Err(HttpsError::UnexpectedEof)
+        ));
+        assert!(matches!(
+            parse("POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc").await,
+            Err(HttpsError::UnexpectedEof)
+        ));
+    }
+
+    #[test]
+    fn connection_header_controls_keep_alive() {
+        let mk = |version: &str, conn: Option<&str>| Request {
+            method: "GET".into(),
+            path: "/".into(),
+            version: version.into(),
+            headers: conn
+                .map(|c| HashMap::from([("connection".to_string(), c.to_string())]))
+                .unwrap_or_default(),
+            body: vec![],
+        };
+
+        assert!(!mk("HTTP/1.1", None).wants_close());
+        assert!(mk("HTTP/1.1", Some("Close")).wants_close());
+        assert!(mk("HTTP/1.0", None).wants_close());
+        assert!(!mk("HTTP/1.0", Some("keep-alive")).wants_close());
+    }
+
+    #[test]
+    fn serialises_responses() {
+        let bytes = Response::text(404, "nope").to_bytes(true);
+        let text = String::from_utf8(bytes).unwrap();
+
+        assert!(text.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(text.contains("content-length: 4\r\n"));
+        assert!(text.contains("connection: close\r\n"));
+        assert!(text.ends_with("\r\n\r\nnope"));
+    }
+
+    #[tokio::test]
+    async fn response_round_trips_through_the_parser() {
+        let original = Response::text(200, "hi there").with_header("x-test", "1");
+        let wire = original.to_bytes(false);
+        let mut reader = &wire[..];
+        let parsed = read_response(&mut reader).await.unwrap();
+
+        assert_eq!(parsed.status, 200);
+        assert_eq!(parsed.body, b"hi there");
+        assert_eq!(parsed.header("X-Test"), Some("1"));
+    }
+
+    fn req(method: &str, path: &str, body: &[u8]) -> Request {
+        Request {
+            method: method.into(),
+            path: path.into(),
+            version: "HTTP/1.1".into(),
+            headers: HashMap::new(),
+            body: body.to_vec(),
+        }
+    }
+
+    #[test]
+    fn routes_requests() {
+        assert_eq!(route(&req("GET", "/health", b"")).status, 200);
+        let echoed = route(&req("POST", "/echo", b"abc"));
+
+        assert_eq!((echoed.status, echoed.body.as_slice()), (200, &b"abc"[..]));
+        assert_eq!(route(&req("GET", "/missing", b"")).status, 404);
+
+        let wrong_method = route(&req("DELETE", "/health", b""));
+        
+        assert_eq!(wrong_method.status, 405);
+        assert_eq!(wrong_method.header("allow"), Some("GET"));
+    }
+
+    #[test]
+    fn extracts_host_for_server_name() {
+        assert_eq!(host_of("example.com:443"), "example.com");
+        assert_eq!(host_of("127.0.0.1:8443"), "127.0.0.1");
+        assert_eq!(host_of("[::1]:8443"), "::1");
+        assert_eq!(host_of("localhost"), "localhost");
+    }
+}
