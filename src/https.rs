@@ -7,6 +7,7 @@ use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use std::collections::HashMap;
 use std::fmt;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,7 +42,7 @@ pub enum HttpsError {
     /// Underlying socket error.
     Io(io::Error),
     /// Malformed request.
-    Malfromed(&'static str),
+    Malformed(&'static str),
     /// Size limits exceeded.
     TooLarge,
     /// Unexpected EOF.
@@ -234,7 +235,8 @@ where R: AsyncBufRead + Unpin {
             .ok_or(HttpsError::Malformed("header line without ':'"))?;
 
         if name.is_empty() || name.contains(char::is_whitespace) {
-            return Err(H
+            return Err(HttpsError::Malformed("invalid header name"));
+        }
                 
         let name = name.to_ascii_lowercase();
         let duplicate = headers.insert(name.clone(), value.trim().to_string());
@@ -793,7 +795,7 @@ mod tests {
         assert_eq!(route(&req("GET", "/missing", b"")).status, 404);
 
         let wrong_method = route(&req("DELETE", "/health", b""));
-        
+
         assert_eq!(wrong_method.status, 405);
         assert_eq!(wrong_method.header("allow"), Some("GET"));
     }
