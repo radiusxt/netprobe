@@ -182,7 +182,8 @@ fn reason(status: u16) -> &'static str {
 /// Returns `Ok(None)` on a clean EOF before any byte of the line arrived.
 async fn read_line<R>(
     reader: &mut R, budget: &mut usize
-) -> Result<Option<String>, HttpsError> where R: AsyncBufRead + Unpin {
+) -> Result<Option<String>, HttpsError>
+where R: AsyncBufRead + Unpin {
     if *budget == 0 {
         return Err(HttpsError::TooLarge);
     }
@@ -198,7 +199,7 @@ async fn read_line<R>(
     }
 
     if buf.last() != Some(&b'\n') {
-        // Either the budget ran out mid-line or the peer hung up mid-line.
+        // Either budget ran out mid-line or the peer hung up mid-line.
         return Err(if n >= *budget {
             HttpsError::TooLarge
         } else {
@@ -214,8 +215,9 @@ async fn read_line<R>(
 
 /// Read the request header and check for formatting issues.
 async fn read_headers<R>(
-    reader: &mut R, budget: &mut usize,
-) -> Result<HashMap<String, String>, HttpsError> where R: AsyncBufRead + Unpin {
+    reader: &mut R, budget: &mut usize
+) -> Result<HashMap<String, String>, HttpsError>
+where R: AsyncBufRead + Unpin {
     let mut headers = HashMap::new();
     
     loop {
@@ -247,8 +249,9 @@ async fn read_headers<R>(
 /// Read request body with byte limit from header.
 /// Returns `Ok(body)` on clean EOF.
 async fn read_body<R>(
-    reader: &mut R, headers: &HashMap<String, String>, read_to_eof: bool,
-) -> Result<Vec<u8>, HttpsError> where R: AsyncBufRead + Unpin {
+    reader: &mut R, headers: &HashMap<String, String>, read_to_eof: bool
+) -> Result<Vec<u8>, HttpsError>
+where R: AsyncBufRead + Unpin {
     if headers.contains_key("transfer-encoding") {
         return Err(HttpsError::Malformed("transfer-encoding is not supported"));
     }
@@ -295,3 +298,225 @@ async fn read_body<R>(
 
     Ok(body)
 }
+
+/// Read one HTTPS request.
+/// Returns `Ok(None)` if the peer closed the connection cleanly.
+pub async fn read_request<R>(reader: &mut R) -> Result<Option<Request>, HttpsError>
+where R: AsyncBufRead + Unpin {
+    let mut budget = MAX_HEAD_BYTES;
+    let Some(request_line) = read_line(reader, &mut budget).await? else {
+        return Ok(None);
+    };
+
+    let mut parts = request_line.split(' ');
+
+    let (Some(method), Some(path), Some(version), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(HttpsError::Malformed("request line must have 3 parts"));
+    };
+
+    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Err(HttpsError::Malformed("invalid method"));
+    }
+
+    if !path.starts_with('/') {
+        return Err(HttpsError::Malformed("path must start with '/'"));
+    }
+
+    if version != "HTTP/1.0" && version != "HTTP/1.1" {
+        return Err(HttpsError::Malformed("unsupported HTTP version"));
+    }
+
+    let headers = read_headers(reader, &mut budget).await?;
+    let body = read_body(reader, &headers, false).await?;
+    Ok(Some(Request {
+        method: method.to_string(),
+        path: path.to_string(),
+        version: version.to_string(),
+        headers,
+        body,
+    }))
+}
+
+/// Read one response on the client side.
+/// Bodies without a `content-length` are read until the server closes the connection.
+pub async fn read_response<R>(reader: &mut R) -> Result<Response, HttpsError>
+where R: AsyncBufRead + Unpin {
+    let mut budget = MAX_HEAD_BYTES;
+    let status_line = read_line(reader, &mut budget)
+        .await?
+        .ok_or(HttpsError::UnexpectedEof)?;
+
+    let mut parts = status_line.splitn(3, ' ');
+    let version = parts.next().unwrap_or("");
+
+    if !version.starts_with("HTTP/1.") {
+        return Err(HttpsError::Malformed("bad status line"));
+    }
+
+    let status: u16 = parts.next()
+        .and_then(|s| s.parse().ok())
+        .ok_or(HttpsError::Malformed("invalid status code"))?;
+
+    let headers = read_headers(reader, &mut budget).await?;
+    let body = read_body(reader, &headers, true).await?;
+    Ok(Response {
+        status,
+        headers: headers.into_iter().collect(),
+        body,
+    })
+}
+
+// Routing
+
+fn method_not_allowed(allow: &str) -> Response {
+    Response::text(405, "method not allowed\n").with_header("allow", allow)
+}
+
+/// Map a request to a response.
+/// * `GET /health`: liveness check.
+/// * `POST /echo`: echoes the request body back.
+pub fn route(req: &Request) -> Response {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/health") => Response::text(200, "ok\n"),
+        ("POST", "/echo") => Response::new(200, "application/octet-stream", req.body.clone()),
+        (_, "/health") => method_not_allowed("GET"),
+        (_, "/echo") => method_not_allowed("POST"),
+        _ => Response::text(404, "not found\n"),
+    }
+}
+
+/// The request/response loop, independent of how the bytes are carried.
+async fn serve_requests<R, W>(reader: &mut R, writer: &mut W) -> Result<(), HttpsError> 
+where R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin {
+    loop {
+        let parsed = match tokio::time::timeout(IDLE_TIMEOUT, read_request(reader)).await {
+            Err(_elapsed) => return Ok(()),
+            Ok(parsed) => parsed,
+        };
+
+        let request = match parsed {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            Err(err) => {
+                let status = match &err {
+                    HttpsError::Malformed(_) => 400,
+                    HttpsError::TooLarge => 413,
+                    // Peer is gone or the socket is broken.
+                    HttpsError::UnexpectedEof | HttpsError::Io(_) => return Err(err),
+                };
+
+                let body = format!("{err}\n");
+                writer.write_all(&Response::text(status, &body).to_bytes(true)).await?;
+                writer.flush().await?;
+                return Err(err);
+            }
+        };
+
+        let close = request.wants_close();
+        writer.write_all(&route(&request).to_bytes(close)).await?;
+        writer.flush().await?;
+
+        if close {
+            return Ok(());
+        }
+    }
+}
+
+/// Serve HTTPS on one established connection until the peer leaves,
+/// asks for `Connection: close`, idles out, or sends something invalid.
+pub async fn handle_connection<S>(stream: S) -> Result<(), HttpsError>
+where S: AsyncRead + AsyncWrite + Unpin {
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut reader = BufReader::new(reader);
+    let result = serve_requests(&mut reader, &mut writer).await;
+    // Close our side cleanly. Over TLS this sends `close_notify`.
+    let _ = writer.shutdown().await;
+    result
+}
+
+/// Accept TCP connections with TLS handshakes and serve HTTPS over the resulting stream.
+/// At most [`MAX_CONNECTIONS`] are served concurrently with time-limited handshakes.
+pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>) -> io::Result<()> {
+    let acceptor = TlsAcceptor::from(tls);
+    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+
+    loop {
+        let permit = permits.clone().acquire_owned().await.expect("semaphore is never closed");
+        let (stream, peer) = match listener.accept().await {
+            Ok(conn) => conn,
+            Err(e) => {
+                eprintln!("https: accept failed: {e}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+
+        let acceptor = acceptor.clone();
+
+        tokio::spawn(async move {
+            let _permit = permit; // released when this task ends, however it ends
+            let tls_stream =
+                match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                    Ok(Ok(tls_stream)) => tls_stream,
+                    Ok(Err(e)) => {
+                        eprintln!("https: TLS handshake with {peer} failed: {e}");
+                        return;
+                    }
+                    Err(_) => {
+                        eprintln!("https: TLS handshake with {peer} timed out");
+                        return;
+                    }
+                };
+
+            if let Err(e) = handle_connection(tls_stream).await {
+                eprintln!("https: connection from {peer} ended: {e}");
+            }
+        });
+    }
+}
+
+// TLS Config
+
+fn tls_error(e: impl std::error::Error + Send + Sync + 'static) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e)
+}
+
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// Build a server config from a certificate chain and its private key.
+pub fn server_config(
+    certs: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>,
+) -> io::Result<Arc<ServerConfig>> {
+    let config = ServerConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(tls_error)?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(tls_error)?;
+    Ok(Arc::new(config))
+}
+
+/// Load a PEM certificate chain and private key from disk.
+pub fn load_server_config(
+    cert_path: &Path, key_path: &Path
+) -> io::Result<Arc<ServerConfig>> {
+    let certs = CertificateDer::pem_file_iter(cert_path)
+        .map_err(tls_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(tls_error)?;
+
+    if certs.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "certificate file contains no certificates",
+        ));
+    }
+
+    let key = PrivateKeyDer::from_pem_file(key_path).map_err(tls_error)?;
+    server_config(certs, key)
+}
+
