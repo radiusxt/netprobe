@@ -12,13 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{
-    AsyncBufRead,
-    AsyncBufReadExt,
-    AsyncRead,
-    AsyncReadExt,
-    AsyncWrite,
-    AsyncWriteExt,
-    BufReader,
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
@@ -89,7 +83,9 @@ pub struct Request {
 impl Request {
     /// Case-insensitive header lookup.
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(&name.to_ascii_lowercase()).map(String::as_str)
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
     }
 
     /// Whether the connection should be closed after answering this request.
@@ -141,11 +137,7 @@ impl Response {
 
     /// Serialise to wire format.
     pub fn to_bytes(&self, close: bool) -> Vec<u8> {
-        let mut out = format!(
-            "HTTP/1.1 {} {}\r\n",
-            self.status,
-            reason(self.status)
-        ).into_bytes();
+        let mut out = format!("HTTP/1.1 {} {}\r\n", self.status, reason(self.status)).into_bytes();
 
         for (name, value) in &self.headers {
             out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
@@ -181,10 +173,10 @@ fn reason(status: u16) -> &'static str {
 
 /// Read one line (without line ending), spending at most `budget` bytes.
 /// Returns `Ok(None)` on a clean EOF before any byte of the line arrived.
-async fn read_line<R>(
-    reader: &mut R, budget: &mut usize
-) -> Result<Option<String>, HttpsError>
-where R: AsyncBufRead + Unpin {
+async fn read_line<R>(reader: &mut R, budget: &mut usize) -> Result<Option<String>, HttpsError>
+where
+    R: AsyncBufRead + Unpin,
+{
     if *budget == 0 {
         return Err(HttpsError::TooLarge);
     }
@@ -209,18 +201,20 @@ where R: AsyncBufRead + Unpin {
     }
 
     *budget -= n;
-    let line = String::from_utf8(buf)
-        .map_err(|_| HttpsError::Malformed("line is not UTF-8"))?;
+    let line = String::from_utf8(buf).map_err(|_| HttpsError::Malformed("line is not UTF-8"))?;
     Ok(Some(line.trim_end_matches(['\r', '\n']).to_string()))
 }
 
 /// Read the request header and check for formatting issues.
 async fn read_headers<R>(
-    reader: &mut R, budget: &mut usize
+    reader: &mut R,
+    budget: &mut usize,
 ) -> Result<HashMap<String, String>, HttpsError>
-where R: AsyncBufRead + Unpin {
+where
+    R: AsyncBufRead + Unpin,
+{
     let mut headers = HashMap::new();
-    
+
     loop {
         let line = read_line(reader, budget)
             .await?
@@ -237,7 +231,7 @@ where R: AsyncBufRead + Unpin {
         if name.is_empty() || name.contains(char::is_whitespace) {
             return Err(HttpsError::Malformed("invalid header name"));
         }
-                
+
         let name = name.to_ascii_lowercase();
         let duplicate = headers.insert(name.clone(), value.trim().to_string());
 
@@ -251,9 +245,13 @@ where R: AsyncBufRead + Unpin {
 /// Read request body with byte limit from header.
 /// Returns `Ok(body)` on clean EOF.
 async fn read_body<R>(
-    reader: &mut R, headers: &HashMap<String, String>, read_to_eof: bool
+    reader: &mut R,
+    headers: &HashMap<String, String>,
+    read_to_eof: bool,
 ) -> Result<Vec<u8>, HttpsError>
-where R: AsyncBufRead + Unpin {
+where
+    R: AsyncBufRead + Unpin,
+{
     if headers.contains_key("transfer-encoding") {
         return Err(HttpsError::Malformed("transfer-encoding is not supported"));
     }
@@ -304,7 +302,9 @@ where R: AsyncBufRead + Unpin {
 /// Read one HTTPS request.
 /// Returns `Ok(None)` if the peer closed the connection cleanly.
 pub async fn read_request<R>(reader: &mut R) -> Result<Option<Request>, HttpsError>
-where R: AsyncBufRead + Unpin {
+where
+    R: AsyncBufRead + Unpin,
+{
     let mut budget = MAX_HEAD_BYTES;
     let Some(request_line) = read_line(reader, &mut budget).await? else {
         return Ok(None);
@@ -344,7 +344,9 @@ where R: AsyncBufRead + Unpin {
 /// Read one response on the client side.
 /// Bodies without a `content-length` are read until the server closes the connection.
 pub async fn read_response<R>(reader: &mut R) -> Result<Response, HttpsError>
-where R: AsyncBufRead + Unpin {
+where
+    R: AsyncBufRead + Unpin,
+{
     let mut budget = MAX_HEAD_BYTES;
     let status_line = read_line(reader, &mut budget)
         .await?
@@ -357,7 +359,8 @@ where R: AsyncBufRead + Unpin {
         return Err(HttpsError::Malformed("bad status line"));
     }
 
-    let status: u16 = parts.next()
+    let status: u16 = parts
+        .next()
         .and_then(|s| s.parse().ok())
         .ok_or(HttpsError::Malformed("invalid status code"))?;
 
@@ -390,8 +393,11 @@ pub fn route(req: &Request) -> Response {
 }
 
 /// The request/response loop, independent of how the bytes are carried.
-async fn serve_requests<R, W>(reader: &mut R, writer: &mut W) -> Result<(), HttpsError> 
-where R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin {
+async fn serve_requests<R, W>(reader: &mut R, writer: &mut W) -> Result<(), HttpsError>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     loop {
         let parsed = match tokio::time::timeout(IDLE_TIMEOUT, read_request(reader)).await {
             Err(_elapsed) => return Ok(()),
@@ -410,7 +416,9 @@ where R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin {
                 };
 
                 let body = format!("{err}\n");
-                writer.write_all(&Response::text(status, &body).to_bytes(true)).await?;
+                writer
+                    .write_all(&Response::text(status, &body).to_bytes(true))
+                    .await?;
                 writer.flush().await?;
                 return Err(err);
             }
@@ -429,7 +437,9 @@ where R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin {
 /// Serve HTTPS on one established connection until the peer leaves,
 /// asks for `Connection: close`, idles out, or sends something invalid.
 pub async fn handle_connection<S>(stream: S) -> Result<(), HttpsError>
-where S: AsyncRead + AsyncWrite + Unpin {
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     let result = serve_requests(&mut reader, &mut writer).await;
@@ -445,7 +455,12 @@ pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>) -> io::Result<
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
 
     loop {
-        let permit = permits.clone().acquire_owned().await.expect("semaphore is never closed");
+        let permit = permits
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("semaphore is never closed");
+            
         let (stream, peer) = match listener.accept().await {
             Ok(conn) => conn,
             Err(e) => {
@@ -491,7 +506,8 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 
 /// Build a server config from a certificate chain and its private key.
 pub fn server_config(
-    certs: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>,
+    certs: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
 ) -> io::Result<Arc<ServerConfig>> {
     let config = ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
@@ -503,9 +519,7 @@ pub fn server_config(
 }
 
 /// Load a PEM certificate chain and private key from disk.
-pub fn load_server_config(
-    cert_path: &Path, key_path: &Path
-) -> io::Result<Arc<ServerConfig>> {
+pub fn load_server_config(cert_path: &Path, key_path: &Path) -> io::Result<Arc<ServerConfig>> {
     let certs = CertificateDer::pem_file_iter(cert_path)
         .map_err(tls_error)?
         .collect::<Result<Vec<_>, _>>()
@@ -599,7 +613,7 @@ impl Client {
                 content-length: {}\r\n\r\n",
                 body.len()
             );
-            
+
             stream.write_all(head.as_bytes()).await?;
             stream.write_all(body).await?;
             stream.flush().await?;
@@ -710,7 +724,10 @@ mod tests {
 
     #[tokio::test]
     async fn enforces_size_limits() {
-        let huge_header = format!("GET / HTTP/1.1\r\nx: {}\r\n\r\n", "a".repeat(MAX_HEAD_BYTES));
+        let huge_header = format!(
+            "GET / HTTP/1.1\r\nx: {}\r\n\r\n",
+            "a".repeat(MAX_HEAD_BYTES)
+        );
         assert!(matches!(
             parse(&huge_header).await,
             Err(HttpsError::TooLarge)

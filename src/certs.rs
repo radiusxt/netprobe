@@ -25,7 +25,7 @@ pub fn generate_self_signed(names: &[String]) -> io::Result<SelfSigned> {
 
     let certified = rcgen::generate_simple_self_signed(names.to_vec())
         .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
-        
+
     Ok(SelfSigned {
         cert_pem: certified.cert.pem(),
         key_pem: certified.key_pair.serialize_pem(),

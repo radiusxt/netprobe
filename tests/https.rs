@@ -1,4 +1,4 @@
-use netprobe::certs::{generate_self_signed, SelfSigned};
+use netprobe::certs::{SelfSigned, generate_self_signed};
 use netprobe::https::{self, Client, HttpsError, MAX_BODY_BYTES};
 
 use rustls::pki_types::ServerName;
@@ -59,7 +59,7 @@ async fn health_check_over_tls() {
         .request(&fx.addr, "localhost", "GET", "/health", b"")
         .await
         .unwrap();
-        
+
     assert_eq!(resp.status, 200);
     assert_eq!(resp.body, b"ok\n");
 }
@@ -120,7 +120,8 @@ async fn garbage_gets_400_and_the_connection_is_closed() {
 async fn oversized_body_gets_413_without_reading_it() {
     let fx = spawn_server().await;
     let wire = format!(
-        "POST /echo HTTP/1.1\r\ncontent-length: {}\r\n\r\n", MAX_BODY_BYTES + 1
+        "POST /echo HTTP/1.1\r\ncontent-length: {}\r\n\r\n",
+        MAX_BODY_BYTES + 1
     );
     let text = raw_tls_exchange(&fx, wire.as_bytes()).await;
 
@@ -140,7 +141,10 @@ async fn client_rejects_a_certificate_it_does_not_trust() {
         .unwrap_err();
 
     assert!(matches!(err, HttpsError::Io(_)), "got: {err}");
-    assert!(err.to_string().to_lowercase().contains("certificate"), "got: {err}");
+    assert!(
+        err.to_string().to_lowercase().contains("certificate"),
+        "got: {err}"
+    );
 }
 
 #[tokio::test]
@@ -159,7 +163,9 @@ async fn client_rejects_a_certificate_for_the_wrong_name() {
 async fn plaintext_http_to_a_tls_port_does_not_get_a_response() {
     let fx = spawn_server().await;
     let mut tcp = TcpStream::connect(&fx.addr).await.unwrap();
-    tcp.write_all(b"GET /health HTTP/1.1\r\nhost: t\r\n\r\n").await.unwrap();
+    tcp.write_all(b"GET /health HTTP/1.1\r\nhost: t\r\n\r\n")
+        .await
+        .unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(TIMEOUT, tcp.read_to_end(&mut out)).await;
 
@@ -176,7 +182,8 @@ async fn one_bad_client_does_not_affect_others() {
         .trusting_client()
         .request(&fx.addr, "localhost", "GET", "/health", b"")
         .await
-        
+        .unwrap();
+
     assert_eq!(resp.status, 200);
 }
 
@@ -185,11 +192,21 @@ async fn client_rejects_invalid_input_before_touching_the_network() {
     let client = Client::new(https::client_config(&[]).unwrap(), TIMEOUT);
     let bad = |path: &'static str| {
         let client = client.clone();
-        async move { client.request("127.0.0.1:1", "localhost", "GET", path, b"").await }
+        async move {
+            client
+                .request("127.0.0.1:1", "localhost", "GET", path, b"")
+                .await
+        }
     };
 
-    assert!(matches!(bad("/a b").await.unwrap_err(), HttpsError::Malformed(_)));
-    assert!(matches!(bad("/a\r\nx: y").await.unwrap_err(), HttpsError::Malformed(_)));
+    assert!(matches!(
+        bad("/a b").await.unwrap_err(),
+        HttpsError::Malformed(_)
+    ));
+    assert!(matches!(
+        bad("/a\r\nx: y").await.unwrap_err(),
+        HttpsError::Malformed(_)
+    ));
 
     let err = client
         .request("127.0.0.1:1", "not a valid name!", "GET", "/", b"")

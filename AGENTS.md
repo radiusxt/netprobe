@@ -32,19 +32,23 @@ Keep `src/main.rs` thin. Some logic belongs in the library so tests can reach it
 
 ```sh
 cargo build
-cargo test                        # unit + integration tests
-cargo test --lib                  # unit tests only
-cargo test --test https_server    # one integration test file
+cargo test                              # unit + integration tests
+cargo test --lib                        # unit tests only
+cargo test --test https_server          # one integration test file
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 
-cargo run -- gen-cert             # writes certs/cert.pem and certs/key.pem
-cargo run -- https-serve          # GET /health, POST /echo on 127.0.0.1:8443
+cargo run -- gen-cert                   # writes certs/cert.pem and certs/key.pem
+cargo run -- https-serve                # GET /health, POST /echo on 127.0.0.1:8443
 cargo run -- https-get 127.0.0.1:8443 /health --ca-cert certs/cert.pem
+cargo run -- tcp-echo                   # TCP echo server
+cargo run -- tcp-probe 127.0.0.1:7000 -c 5
+cargo run -- udp-echo                   # UDP echo server
+cargo run -- udp-ping 127.0.0.1:7001 -c 5
 ```
 
-A change is done when `cargo fmt --check`, `cargo clippy --all-targets -- -D
-warnings` and `cargo test` all pass with no errors or warnings.
+When `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test` all pass with no errors or warnings, the changes are considered done.
 
 ## Conventions
 
@@ -59,9 +63,9 @@ warnings` and `cargo test` all pass with no errors or warnings.
   where practical, so they can be tested with in-memory streams.
 - Servers take an already-bound listener or socket. Tests bind to port `0` and
   read the real address back, so they never collide.
-- Library code does not `println!`. Output belongs in `main.rs`; probes will
-  report results through a callback.
-- Doc-comment every public item. Comments explain *why*, not what.
+- Library code does not `println!`. Output belongs in `main.rs`; probes report
+  results through a callback.
+- Doc-comment every public item. Comments should explain *why*, not what.
 
 ## Testing
 
@@ -98,7 +102,7 @@ warnings` and `cargo test` all pass with no errors or warnings.
 - `Cargo.lock` is committed (this is a binary). Run `cargo test` after any
   `cargo update`.
 
-## Ignored Directories
+## Ignored Files and Directories
 
 - Refer to `.gitignore`. `certs/` contains a private key and `target/` contains
   the build.

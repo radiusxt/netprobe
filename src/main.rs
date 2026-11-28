@@ -119,12 +119,18 @@ async fn run(cli: Cli) -> Result<bool, Box<dyn Error>> {
         Command::HttpsServe { bind, cert, key } => {
             let tls = https::load_server_config(&cert, &key)?;
             let listener = TcpListener::bind(&bind).await?;
-            
+
             println!("https listening on {}", listener.local_addr()?);
             until_ctrl_c(https::serve(listener, tls)).await?;
         }
 
-        Command::HttpsGet { addr, path, server_name, ca_cert, timeout_ms } => {
+        Command::HttpsGet {
+            addr,
+            path,
+            server_name,
+            ca_cert,
+            timeout_ms,
+        } => {
             let extra_roots = match &ca_cert {
                 Some(path) => https::load_certs(path)?,
                 None => Vec::new(),
@@ -137,7 +143,9 @@ async fn run(cli: Cli) -> Result<bool, Box<dyn Error>> {
 
             let server_name = server_name.unwrap_or_else(|| https::host_of(&addr).to_string());
             let started = std::time::Instant::now();
-            let response = client.request(&addr, &server_name, "GET", &path, b"").await?;
+            let response = client
+                .request(&addr, &server_name, "GET", &path, b"")
+                .await?;
 
             eprintln!(
                 "HTTPS {} in {:.1} ms",
