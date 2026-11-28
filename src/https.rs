@@ -53,7 +53,7 @@ impl fmt::Display for HttpsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             HttpsError::Io(e) => write!(f, "IO error: {}", e),
-            HttpsError::Malfromed(s) => write!(f, "Malformed request: {}", s),
+            HttpsError::Malformed(s) => write!(f, "Malformed request: {}", s),
             HttpsError::TooLarge => write!(f, "Size limits exceeded"),
             HttpsError::UnexpectedEof => write!(f, "Unexpected EOF"),
         }

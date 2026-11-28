@@ -2,8 +2,8 @@
 
 use clap::{Parser, Subcommand};
 
-use netprobe::{certs, https};
 //use netprobe::{certs, https, tcp, udp};
+use netprobe::{certs, https};
 
 use std::error::Error;
 use std::future::Future;
@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tokio::net::{TcpListener, UdpSocket};
+//use tokio::net::{TcpListener, UdpSocket};
+use tokio::net::TcpListener;
 
 #[derive(Parser)]
 #[command(name = "netprobe", version, about = "HTTPS/TCP/UDP networking toolkit")]
