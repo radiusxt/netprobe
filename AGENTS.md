@@ -1,43 +1,32 @@
 # AGENTS.md
 
-Guidance for AI coding agents working on **netprobe**.
+Guidance for AI agents working on **netprobe**.
 
-## What this project is
+## Project Overview
 
 `netprobe` is a small asynchronous Rust toolkit for network diagnostics, covering
-**HTTPS**, **TCP** and **UDP**. It is both a CLI, a library and a personal,
-learning projectfor systems and network programming in Rust:
+**HTTPS**, **TCP** and **UDP** communication protocols. It is both a CLI, a library
+and a personal, learning project for systems and network programming purely in Rust:
 clarity and correctness matter more than features or cleverness.
 
 The HTTP layer is hand-written on raw streams on purpose (no hyper, axum or
 reqwest). Do not replace it with a framework.
 
-## Current Status
-
-The project is built **one vertical slice at a time**.
-
-| Slice | Status |
-|-------|--------|
-| HTTPS (`src/https.rs`, `src/certs.rs`, `tests/https_server.rs`) | implemented |
-| TCP (`src/tcp.rs`): echo server, connect-latency probe | not started |
-| UDP (`src/udp.rs`): echo server, ping-style probe | not started |
-| Stats (`src/stats.rs`): shared latency summary used by the probes | not started |
-
-Do not scaffold, stub or implement an unstarted slice unless asked. When a
-slice lands, add its `pub mod` line to `src/lib.rs` and its subcommands to
-`src/main.rs`; no new dependencies are needed for TCP or UDP.
-
 ## Layout
 
 ```
-src/certs.rs    self-signed development certificates (rcgen)
-src/https.rs    HTTP/1.1 parsing, router, TLS server and client
-src/lib.rs      library root: declares the public modules
-src/main.rs     CLI only (clap parsing, printing, exit codes); no protocol logic
-tests/          integration tests; each file is its own crate
+src/certs.rs                Self-signed development certificates (rcgen)
+src/https.rs                HTTP/1.1 parsing, router, TLS server and client
+src/lib.rs                  Core library root: declares the public modules
+src/main.rs                 CLI only (parsing, printing, exits); no protocol logic
+src/stats.rs                Shared latency summary used by the TCP and UDP probes
+src/tcp.rs                  TCP echo server and connect-latency probe
+src/udp.rs                  UDP echo server and ping-style round-trip probe
+tests/                      Integration tests; each file is its own crate
+.github/workflows/ci.yml    Continuous integration
 ```
 
-Keep `main.rs` thin. Some logic belongs in the library so tests can reach it.
+Keep `src/main.rs` thin. Some logic belongs in the library so tests can reach it.
 
 ## Commands
 
@@ -55,7 +44,7 @@ cargo run -- https-get 127.0.0.1:8443 /health --ca-cert certs/cert.pem
 ```
 
 A change is done when `cargo fmt --check`, `cargo clippy --all-targets -- -D
-warnings` and `cargo test` all pass with no warnings.
+warnings` and `cargo test` all pass with no errors or warnings.
 
 ## Conventions
 
@@ -83,8 +72,9 @@ warnings` and `cargo test` all pass with no warnings.
 - Every new behaviour gets a test, including the failure path (malformed input,
   oversized input, timeouts, untrusted certificates).
 
-## Security invariants (do not weaken)
+## Security Invariants
 
+- The following shouldn't be weakened under any circumstance.
 - **Certificate verification is never optional.** The client always verifies the
   chain and server name. Do not add an "insecure" or "skip verify" option, even
   for development; trust a dev cert with `--ca-cert` instead.
@@ -95,9 +85,10 @@ warnings` and `cargo test` all pass with no warnings.
   non-numeric `Content-Length`.
 - **Close TLS cleanly.** `handle_connection` shuts down its write half so
   `close_notify` is sent.
-- Generated certificates are for local development only.
+- Generated certificates are for local development and testing purposes only.
+  They must never be used in a production environment.
 
-## Dependency notes
+## Dependency Notes
 
 - `rustls` and `tokio-rustls` are used with `default-features = false` and the
   **`ring`** crypto backend. The code calls `rustls::crypto::ring` explicitly;
@@ -107,7 +98,7 @@ warnings` and `cargo test` all pass with no warnings.
 - `Cargo.lock` is committed (this is a binary). Run `cargo test` after any
   `cargo update`.
 
-## Do not commit
+## Ignored Directories
 
 - Refer to `.gitignore`. `certs/` contains a private key and `target/` contains
   the build.
