@@ -1,6 +1,6 @@
 # Netprobe
 
-A small asynchronous network toolkit built with Rust covering the three most common networking protocols;
+A small asynchronous network toolkit built with Rust covering the three most common networking protocols:
 - HTTPS
 - TCP
 - UDP

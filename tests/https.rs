@@ -19,7 +19,7 @@ struct Fixture {
 impl Fixture {
     /// A client that trusts the fixture's self-signed certificate.
     fn trusting_client(&self) -> Client {
-        let config = https::client_config(&[self.cert.cert_der.clone()]).unwrap();
+        let config = https::client_config(std::slice::from_ref(&self.cert.cert_der)).unwrap();
         Client::new(config, TIMEOUT)
     }
 }
@@ -36,7 +36,7 @@ async fn spawn_server() -> Fixture {
 
 /// Send raw bytes over a verified TLS connection and read until the server closes.
 async fn raw_tls_exchange(fx: &Fixture, bytes: &[u8]) -> String {
-    let config = https::client_config(&[fx.cert.cert_der.clone()]).unwrap();
+    let config = https::client_config(std::slice::from_ref(&fx.cert.cert_der)).unwrap();
     let tcp = TcpStream::connect(&fx.addr).await.unwrap();
     let name = ServerName::try_from("localhost").unwrap();
     let mut stream = TlsConnector::from(config).connect(name, tcp).await.unwrap();

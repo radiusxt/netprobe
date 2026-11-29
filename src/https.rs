@@ -460,7 +460,7 @@ pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>) -> io::Result<
             .acquire_owned()
             .await
             .expect("semaphore is never closed");
-            
+
         let (stream, peer) = match listener.accept().await {
             Ok(conn) => conn,
             Err(e) => {
