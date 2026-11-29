@@ -5,5 +5,72 @@ A small asynchronous network toolkit built with Rust covering the three most com
 - TCP
 - UDP
 
-## Quick Start
+## Installation & Setup
 
+### Install Rust & CLI
+
+```sh
+xcode-select --install
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+```
+
+### Build Target
+
+```sh
+cd netprobe
+cargo build
+```
+
+### Run Tests
+
+This runs through all automated unit and integration tests.
+
+```sh
+cargo test
+```
+
+### Create Certificate
+
+Generates a self-signed certificate and private key for HTTPS/TLS.
+This writes `certs/certs.pem` and `certs/key.pem` which is valid for `localhost` and `127.0.0.1`.
+
+```sh
+cargo run -- gen-cert
+```
+
+Optionally, you can specify a hostname and an IP address of your choice by adding `--name`.
+
+```sh
+cargo run -- gen-cert --name myhost.local --name 192.168.1.20
+```
+
+## HTTPS
+
+### Running the Server
+
+Runs the server listening on `127.0.0.1:8443` by default.
+
+```sh
+cargo run -- https-serve
+```
+
+Optionally, you can specify an IP address and port of your choice.
+
+```sh
+cargo run -- https-serve --bind 127.0.0.1:9443
+```
+
+### Making Requests
+
+In another terminal, use either netprobe's own client with `cargo` or an independent client with `curl`.
+
+```sh
+cargo run -- https-get 127.0.0.1:8443 /health --ca-cert certs/cert.pem
+
+curl --cacert certs/cert.pem -X POST --data 'hello tls' https://localhost:8443/echo
+```
+
+## TCP
+
+## UDP
