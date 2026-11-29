@@ -3,7 +3,7 @@
 use clap::{Parser, Subcommand};
 
 //use netprobe::{certs, https, tcp, udp};
-use netprobe::{certs, https};
+use netprobe::{certs, https, tcp};
 
 use std::error::Error;
 use std::future::Future;
@@ -64,6 +64,22 @@ enum Command {
         #[arg(long, default_value_t = 5000)]
         timeout_ms: u64,
     },
+
+    /// Run a TCP server
+    TcpEcho {
+        #[arg(long, default_value = "127.0.0.1:7000")]
+        bind: String,
+    },
+
+    /// Measure TCP connect latency to a host:port
+    TcpProbe {
+        addr: String,
+        #[arg(short, long, default_value_t = 4)]
+        count: u32,
+
+        #[arg(long, default_value_t = 1000)]
+        timeout_ms: u64,
+    },
 }
 
 /// Run a server until it fails or the user interrupts with SIGINT.
@@ -90,14 +106,12 @@ fn restrict_permissions(path: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 
-/*
 fn show(seq: u32, result: &io::Result<Duration>) {
     match result {
         Ok(rtt) => println!("seq={seq} time={:.3} ms", rtt.as_secs_f64() * 1000.0),
         Err(e) => println!("seq={seq} failed: {e}"),
     }
 }
-*/
 
 async fn run(cli: Cli) -> Result<bool, Box<dyn Error>> {
     match cli.command {
@@ -114,14 +128,6 @@ async fn run(cli: Cli) -> Result<bool, Box<dyn Error>> {
 
             println!("wrote {} and {}", cert_path.display(), key_path.display());
             println!("valid for: {}", names.join(", "));
-        }
-
-        Command::HttpsServe { bind, cert, key } => {
-            let tls = https::load_server_config(&cert, &key)?;
-            let listener = TcpListener::bind(&bind).await?;
-
-            println!("https listening on {}", listener.local_addr()?);
-            until_ctrl_c(https::serve(listener, tls)).await?;
         }
 
         Command::HttpsGet {
@@ -155,6 +161,30 @@ async fn run(cli: Cli) -> Result<bool, Box<dyn Error>> {
 
             println!("{}", String::from_utf8_lossy(&response.body));
             return Ok(response.status < 400);
+        }
+
+        Command::HttpsServe { bind, cert, key } => {
+            let tls = https::load_server_config(&cert, &key)?;
+            let listener = TcpListener::bind(&bind).await?;
+
+            println!("https listening on {}", listener.local_addr()?);
+            until_ctrl_c(https::serve(listener, tls)).await?;
+        }
+
+        Command::TcpEcho { bind } => {
+            let listener = TcpListener::bind(&bind).await?;
+            println!("tcp echo listening on {}", listener.local_addr()?);
+            until_ctrl_c(tcp::serve_echo(listener)).await?;
+        }
+
+        Command::TcpProbe {
+            addr,
+            count,
+            timeout_ms,
+        } => {
+            let stats = tcp::probe(&addr, count, Duration::from_millis(timeout_ms), show).await;
+            println!("--- {addr} tcp probe ---\n{stats}");
+            return Ok(stats.received > 0);
         }
     }
 

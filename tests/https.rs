@@ -128,7 +128,7 @@ async fn oversized_body_gets_413_without_reading_it() {
     assert!(text.starts_with("HTTP/1.1 413"), "got: {text}");
 }
 
-// --- the TLS-specific guarantees ------------------------------------------
+// TLS tests
 
 #[tokio::test]
 async fn client_rejects_a_certificate_it_does_not_trust() {

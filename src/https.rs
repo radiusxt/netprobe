@@ -581,8 +581,8 @@ impl Client {
     }
 
     /// Perform a single request.
-    /// `addr` is where to connect `host:port` and `server_name` is the name
-    /// the certificate must be valid for.
+    /// `addr` is the `host:port` to connect to
+    /// `server_name` is the hostname the certificate must match.
     /// The whole exchange including handshake must finish within the client's timeout.
     pub async fn request(
         &self,

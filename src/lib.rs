@@ -8,6 +8,6 @@
 
 pub mod certs;
 pub mod https;
-//pub mod stats;
-//pub mod tcp;
+pub mod stats;
+pub mod tcp;
 //pub mod udp;
