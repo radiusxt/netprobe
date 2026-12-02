@@ -5,7 +5,7 @@ A small asynchronous network toolkit built with Rust demonstrating the three mos
 - TCP
 - UDP
 
-This project shows a basic implementation of these protocols purely using Rust with production level encryption.
+This project shows a basic implementation of these protocols purely using Rust with encryption.
 
 ## Installation & Setup
 

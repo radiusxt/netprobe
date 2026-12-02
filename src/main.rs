@@ -8,8 +8,9 @@ use netprobe::{certs, https, tcp};
 use std::error::Error;
 use std::future::Future;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 //use tokio::net::{TcpListener, UdpSocket};
@@ -54,24 +55,32 @@ enum Command {
         #[arg(default_value = "/")]
         path: String,
 
-        /// Name the certificate must be valid for (defaults to the host in ADDR)
+        /// Name the certificate must be valid for
         #[arg(long)]
         server_name: Option<String>,
 
-        /// Extra PEM certificate to trust, e.g. one made by `gen-cert`
+        /// Extra PEM certificate to trust
         #[arg(long)]
         ca_cert: Option<PathBuf>,
         #[arg(long, default_value_t = 5000)]
         timeout_ms: u64,
     },
 
-    /// Run a TCP server
+    /// Run a TCP server with TLS encryption
     TcpEcho {
         #[arg(long, default_value = "127.0.0.1:7000")]
         bind: String,
+
+        /// PEM certificate chain
+        #[arg(long, default_value = "certs/cert.pem")]
+        cert: PathBuf,
+
+        /// PEM private key
+        #[arg(long, default_value = "certs/key.pem")]
+        key: PathBuf,
     },
 
-    /// Measure TCP connect latency to a host:port
+    /// Measure TCP+TLS connection latency to `host:port`
     TcpProbe {
         addr: String,
         #[arg(short, long, default_value_t = 4)]
@@ -79,6 +88,14 @@ enum Command {
 
         #[arg(long, default_value_t = 1000)]
         timeout_ms: u64,
+
+        /// Name the certificate must be valid for
+        #[arg(long)]
+        server_name: Option<String>,
+
+        /// Extra PEM certificate to trust
+        #[arg(long)]
+        ca_cert: Option<PathBuf>,
     },
 }
 
@@ -104,6 +121,16 @@ fn restrict_permissions(path: &std::path::Path) -> io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+/// TLS client settings
+fn tls_client_config(ca_cert: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, Box<dyn Error>> {
+    let extra_roots = match ca_cert {
+        Some(path) => https::load_certs(path)?,
+        None => Vec::new(),
+    };
+
+    Ok(https::client_config(&extra_roots)?)
 }
 
 fn show(seq: u32, result: &io::Result<Duration>) {
@@ -171,19 +198,27 @@ async fn run(cli: Cli) -> Result<bool, Box<dyn Error>> {
             until_ctrl_c(https::serve(listener, tls)).await?;
         }
 
-        Command::TcpEcho { bind } => {
+        Command::TcpEcho { bind, cert, key } => {
+            let config = https::load_server_config(&cert, &key)?;
             let listener = TcpListener::bind(&bind).await?;
-            println!("tcp echo listening on {}", listener.local_addr()?);
-            until_ctrl_c(tcp::serve_echo(listener)).await?;
+
+            println!("tcp echo (TLS) listening on {}", listener.local_addr()?);
+            until_ctrl_c(tcp::serve_echo(listener, config)).await?;
         }
 
         Command::TcpProbe {
             addr,
             count,
             timeout_ms,
+            server_name,
+            ca_cert,
         } => {
-            let stats = tcp::probe(&addr, count, Duration::from_millis(timeout_ms), show).await;
-            println!("--- {addr} tcp probe ---\n{stats}");
+            let timeout = Duration::from_millis(timeout_ms);
+            let config = tls_client_config(ca_cert.as_deref())?;
+            let server_name = server_name.unwrap_or_else(|| https::host_of(&addr).to_string());
+            let stats = tcp::probe(&addr, &server_name, config, count, timeout, show).await;
+
+            println!("--- {addr} tcp+tls probe ---\n{stats}");
             return Ok(stats.received > 0);
         }
     }
