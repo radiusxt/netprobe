@@ -20,7 +20,7 @@ src/https.rs                HTTP/1.1 parsing, router, TLS server and client
 src/lib.rs                  Core library root: declares the public modules
 src/main.rs                 CLI only (parsing, printing, exits); no protocol logic
 src/stats.rs                Shared latency summary used by the TCP and UDP probes
-src/tcp.rs                  TCP echo server and connect-latency probe
+src/tcp.rs                  TLS encrypted TCP server and connect-latency probe
 src/udp.rs                  UDP echo server and ping-style round-trip probe
 tests/                      Integration tests; each file is its own crate
 .github/workflows/ci.yml    Continuous integration
@@ -34,7 +34,7 @@ Keep `src/main.rs` thin. Some logic belongs in the library so tests can reach it
 cargo build
 cargo test                              # unit + integration tests
 cargo test --lib                        # unit tests only
-cargo test --test https                 # one integration test file
+cargo test --test https                 # tests/https.rs
 cargo test --test tcp                   # tests/tcp.rs
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings

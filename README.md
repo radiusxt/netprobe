@@ -35,7 +35,7 @@ cargo test
 ### Create Certificate
 
 Generates a self-signed certificate and private key for HTTPS/TLS.
-This writes `certs/certs.pem` and `certs/key.pem` which is valid for `localhost` and `127.0.0.1`.
+This writes `certs/cert.pem` and `certs/key.pem` which is valid for `localhost` and `127.0.0.1`.
 This only needs to be done once to generate `/certs`.
 
 ```sh
@@ -75,5 +75,33 @@ curl --cacert certs/cert.pem -X POST --data 'hello tls' https://localhost:8443/e
 ```
 
 ## TCP
+
+### Running the Server
+
+Runs the server listening on `127.0.0.1:7000` by default. Reads back ever byte a client sends.
+
+```sh
+cargo run -- tcp-echo
+```
+
+Optionally, you can specify a hostname, IP address, certificate or private key of your choice.
+
+```sh
+cargo run -- tcp-echo --bind 127.0.0.1:9000 --cert certs/cert.pem --key certs/key.pem
+```
+
+### Connecting to the Server
+
+In another terminal, use either netprobe's own client with `cargo` or an independent TLS client with `openssl`.
+
+```sh
+cargo run -- tcp-probe 127.0.0.1:7000 -c 5 --ca-cert certs/cert.pem
+```
+
+`openssl` opens an interactive session. Type a line and press Enter and the server echoes it back.
+
+```sh
+openssl s_client -connect 127.0.0.1:7000 -servername localhost -CAfile certs/cert.pem -quiet
+```
 
 ## UDP
