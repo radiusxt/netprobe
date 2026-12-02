@@ -36,6 +36,7 @@ cargo test
 
 Generates a self-signed certificate and private key for HTTPS/TLS.
 This writes `certs/certs.pem` and `certs/key.pem` which is valid for `localhost` and `127.0.0.1`.
+This only needs to be done once to generate `/certs`.
 
 ```sh
 cargo run -- gen-cert

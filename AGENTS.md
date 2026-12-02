@@ -34,7 +34,8 @@ Keep `src/main.rs` thin. Some logic belongs in the library so tests can reach it
 cargo build
 cargo test                              # unit + integration tests
 cargo test --lib                        # unit tests only
-cargo test --test https_server          # one integration test file
+cargo test --test https                 # one integration test file
+cargo test --test tcp                   # tests/tcp.rs
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 
@@ -82,13 +83,15 @@ When `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
 - **Certificate verification is never optional.** The client always verifies the
   chain and server name. Do not add an "insecure" or "skip verify" option, even
   for development; trust a dev cert with `--ca-cert` instead.
+- **TCP is always TLS**. tcp-echo and tcp-probe have no plaintext option and none
+  may be added, not even for debugging. UDP is the only unencrypted protocol.
 - **Everything is bounded.** Keep the limits in `https.rs` (head size, body
   size, idle timeout, handshake timeout, connection cap) and enforce them
   before allocating or reading further.
 - **Reject request-smuggling vectors:** `Transfer-Encoding`, duplicate or
   non-numeric `Content-Length`.
-- **Close TLS cleanly.** `handle_connection` shuts down its write half so
-  `close_notify` is sent.
+- **Close TLS cleanly.** `handle_connection` (https) and `echo` (tcp) shuts
+  down its write half so `close_notify` is sent.
 - Generated certificates are for local development and testing purposes only.
   They must never be used in a production environment.
 
