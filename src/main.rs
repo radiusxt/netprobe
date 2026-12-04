@@ -2,8 +2,7 @@
 
 use clap::{Parser, Subcommand};
 
-//use netprobe::{certs, https, tcp, udp};
-use netprobe::{certs, https, tcp};
+use netprobe::{certs, https, tcp, udp};
 
 use std::error::Error;
 use std::future::Future;
@@ -13,8 +12,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-//use tokio::net::{TcpListener, UdpSocket};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 
 #[derive(Parser)]
 #[command(name = "netprobe", version, about = "HTTPS/TCP/UDP networking toolkit")]
@@ -96,6 +94,22 @@ enum Command {
         /// Extra PEM certificate to trust
         #[arg(long)]
         ca_cert: Option<PathBuf>,
+    },
+
+    /// Run a UDP server
+    UdpEcho {
+        #[arg(long, default_value = "127.0.0.1:7001")]
+        bind: String,
+    },
+
+    /// Measure UDP round-trip time to a host:port
+    UdpPing {
+        addr: String,
+        #[arg(short, long, default_value_t = 4)]
+        count: u32,
+
+        #[arg(long, default_value_t = 1000)]
+        timeout_ms: u64,
     },
 }
 
@@ -219,6 +233,30 @@ async fn run(cli: Cli) -> Result<bool, Box<dyn Error>> {
             let stats = tcp::probe(&addr, &server_name, config, count, timeout, show).await;
 
             println!("--- {addr} tcp+tls probe ---\n{stats}");
+            return Ok(stats.received > 0);
+        }
+
+        Command::UdpEcho { bind } => {
+            let socket = UdpSocket::bind(&bind).await?;
+            println!("udp echo listening on {}", socket.local_addr()?);
+            until_ctrl_c(udp::serve_echo(socket)).await?;
+        }
+
+        Command::UdpPing {
+            addr,
+            count,
+            timeout_ms,
+        } => {
+            let stats = udp::ping(
+                &addr,
+                count,
+                Duration::from_millis(timeout_ms),
+                Duration::from_millis(500),
+                show,
+            )
+            .await?;
+
+            println!("--- {addr} udp ping ---\n{stats}");
             return Ok(stats.received > 0);
         }
     }

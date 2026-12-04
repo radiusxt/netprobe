@@ -105,3 +105,10 @@ openssl s_client -connect 127.0.0.1:7000 -servername localhost -CAfile certs/cer
 ```
 
 ## UDP
+
+### Running the Server
+
+
+
+### Sending Packets
+

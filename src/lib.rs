@@ -10,4 +10,4 @@ pub mod certs;
 pub mod https;
 pub mod stats;
 pub mod tcp;
-//pub mod udp;
+pub mod udp;
