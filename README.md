@@ -108,7 +108,30 @@ openssl s_client -connect 127.0.0.1:7000 -servername localhost -CAfile certs/cer
 
 ### Running the Server
 
+Runs the server listening on `127.0.0.1:7001` by default. It echoes every datagram back to its sender.
 
+```sh
+cargo run -- udp-echo
+```
+
+Optionally, you can specify an IP address and port of your choice.
+
+```sh
+cargo run -- udp-echo --bind 127.0.0.1:9001
+```
 
 ### Sending Packets
 
+In another terminal, use either netprobe's own ping with `cargo` or an independent client with `nc`.
+
+`udp-ping` sends numbered probe packets and measures the round-trip time of each reply.
+
+```sh
+cargo run -- udp-ping 127.0.0.1:7001 -c 5
+```
+
+`nc` opens an interactive session. Type a line and press Enter and the server echoes it back.
+
+```sh
+nc -u 127.0.0.1 7001
+```
