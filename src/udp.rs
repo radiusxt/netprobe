@@ -3,7 +3,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use tokio::net::{lookup_host, UdpSocket};
+use tokio::net::{UdpSocket, lookup_host};
 use tokio::time::timeout_at;
 
 use crate::stats::LatencyStats;
@@ -45,7 +45,10 @@ pub async fn serve_echo(socket: UdpSocket) -> io::Result<()> {
                 if matches!(
                     e.kind(),
                     io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionRefused
-                ) => { continue },
+                ) =>
+            {
+                continue;
+            }
             Err(e) => return Err(e),
         };
 
@@ -89,7 +92,12 @@ pub async fn ping(
         io::Error::new(io::ErrorKind::NotFound, "target resolved to no addresses")
     })?;
 
-    let bind = if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let bind = if addr.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+
     let socket = UdpSocket::bind(bind).await?;
     socket.connect(addr).await?;
 
