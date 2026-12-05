@@ -24,15 +24,7 @@ cd netprobe
 cargo build
 ```
 
-### Run Tests
-
-This runs through all automated unit and integration tests.
-
-```sh
-cargo test
-```
-
-### Create Certificate
+### Generate Certificate
 
 Generates a self-signed certificate and private key for HTTPS/TLS.
 This writes `certs/cert.pem` and `certs/key.pem` which is valid for `localhost` and `127.0.0.1`.
@@ -46,6 +38,14 @@ Optionally, you can specify a hostname and an IP address of your choice by addin
 
 ```sh
 cargo run -- gen-cert --name myhost.local --name 192.168.1.20
+```
+
+### Run Tests
+
+This runs through all automated unit and integration tests.
+
+```sh
+cargo test
 ```
 
 ## HTTPS
